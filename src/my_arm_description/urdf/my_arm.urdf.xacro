@@ -1,0 +1,89 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="my_arm">
+  <xacro:arg name="gripper" default="false"/>
+  <xacro:arg name="controllers" default="$(find my_arm_description)/config/arm_controllers.yaml"/>
+  <xacro:property name="L1" value="0.25"/>
+  <xacro:property name="L2" value="0.22"/>
+  <xacro:property name="L3" value="0.09"/>
+  <material name="navy"><color rgba="0.08 0.19 0.32 1"/></material>
+  <material name="blue"><color rgba="0.12 0.52 0.74 1"/></material>
+  <material name="gold"><color rgba="0.98 0.58 0.12 1"/></material>
+
+  <!-- Bodies are centred at (0,0,c) in their own link frame. -->
+  <xacro:macro name="body" params="name m x y z c color is_cylinder:=false">
+    <xacro:macro name="shape" params="">
+      <geometry>
+        <xacro:if value="${is_cylinder}"><cylinder radius="${x/2}" length="${z}"/></xacro:if>
+        <xacro:unless value="${is_cylinder}"><box size="${x} ${y} ${z}"/></xacro:unless>
+      </geometry>
+    </xacro:macro>
+    <link name="${name}">
+      <visual><origin xyz="0 0 ${c}"/><xacro:shape/><material name="${color}"/></visual>
+      <collision><origin xyz="0 0 ${c}"/><xacro:shape/></collision>
+      <inertial>
+        <origin xyz="0 0 ${c}"/><mass value="${m}"/>
+        <inertia ixx="${m*((0.75 if is_cylinder else 1)*y*y+z*z)/12}"
+                 iyy="${m*((0.75 if is_cylinder else 1)*x*x+z*z)/12}"
+                 izz="${m*(x*x+y*y)/(16 if is_cylinder else 12)}" ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+    </link>
+  </xacro:macro>
+  <link name="world"/>
+  <xacro:body name="arm_base_link" m="1.0" x="0.12" y="0.12" z="0.05" c="0" color="navy" is_cylinder="true"/>
+  <joint name="world_to_arm" type="fixed">
+    <parent link="world"/><child link="arm_base_link"/><origin xyz="0 0 0.025"/>
+  </joint>
+  <xacro:body name="shoulder_link" m="0.4" x="0.08" y="0.08" z="0.08" c="0.04" color="gold" is_cylinder="true"/>
+  <xacro:body name="upper_arm_link" m="0.4" x="0.04" y="0.04" z="${L1}" c="${L1/2}" color="blue"/>
+  <xacro:body name="forearm_link" m="0.3" x="0.035" y="0.035" z="${L2}" c="${L2/2}" color="gold"/>
+  <xacro:body name="wrist_link" m="0.15" x="0.03" y="0.06" z="0.08" c="0.04" color="navy"/>
+  <xacro:macro name="axis_joint" params="id parent child z axis bound effort">
+    <joint name="joint_${id}" type="revolute">
+      <parent link="${parent}"/><child link="${child}"/>
+      <origin xyz="0 0 ${z}"/><axis xyz="${axis}"/>
+      <limit lower="${-bound}" upper="${bound}" effort="${effort}" velocity="2.0"/>
+      <dynamics damping="0.1" friction="0.01"/>
+    </joint>
+  </xacro:macro>
+  <xacro:axis_joint id="1" parent="arm_base_link" child="shoulder_link" z="0.025" axis="0 0 1" bound="3.14" effort="30"/>
+  <xacro:axis_joint id="2" parent="shoulder_link" child="upper_arm_link" z="0.08" axis="0 1 0" bound="1.5" effort="30"/>
+  <xacro:axis_joint id="3" parent="upper_arm_link" child="forearm_link" z="${L1}" axis="0 1 0" bound="2.0" effort="20"/>
+  <xacro:axis_joint id="4" parent="forearm_link" child="wrist_link" z="${L2}" axis="0 1 0" bound="1.5" effort="10"/>
+  <link name="ee_link"/>
+  <joint name="ee_joint" type="fixed">
+    <parent link="wrist_link"/><child link="ee_link"/><origin xyz="0 0 ${L3}"/>
+  </joint>
+
+  <xacro:macro name="finger" params="side sign">
+    <xacro:body name="${side}_finger" m="0.025" x="0.016" y="0.01" z="0.05" c="0.025" color="blue"/>
+    <joint name="${side}_finger_joint" type="prismatic">
+      <parent link="wrist_link"/><child link="${side}_finger"/>
+      <origin xyz="0 ${sign*0.006} 0.08"/><axis xyz="0 ${sign} 0"/>
+      <limit lower="0" upper="0.03" effort="10" velocity="0.05"/>
+      <dynamics damping="0.1"/>
+    </joint>
+  </xacro:macro>
+  <xacro:if value="$(arg gripper)">
+    <xacro:finger side="left" sign="1"/><xacro:finger side="right" sign="-1"/>
+  </xacro:if>
+  <xacro:macro name="iface" params="name">
+    <joint name="${name}">
+      <command_interface name="position"/>
+      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+  <ros2_control name="ArmSystem" type="system">
+    <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>
+    <xacro:iface name="joint_1"/><xacro:iface name="joint_2"/>
+    <xacro:iface name="joint_3"/><xacro:iface name="joint_4"/>
+    <xacro:if value="$(arg gripper)">
+      <xacro:iface name="left_finger_joint"/><xacro:iface name="right_finger_joint"/>
+    </xacro:if>
+  </ros2_control>
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers)</parameters>
+    </plugin>
+  </gazebo>
+</robot>
